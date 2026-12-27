@@ -311,7 +311,6 @@ class AdapterTests(RepoCopyTestCase):
         self.assertFalse(os.path.exists(stale))
 
     def test_skill_symlinks_point_to_shared_skills(self):
-        # Check the repository itself: shutil.copytree follows symlinks when copying.
         for link in (
             os.path.join(ROOT, ".agents", "skills"),
             os.path.join(ROOT, ".claude", "skills"),
@@ -337,6 +336,206 @@ class AdapterTests(RepoCopyTestCase):
             "muse-code.md", "chatgpt-codex.md", "copilot.md",
         ):
             self.assertTrue(os.path.isfile(os.path.join(self.repo, "adapters", guide)), guide)
+
+
+UPDATE_CHECKER = os.path.join(ROOT, "scripts", "check_framework_update.py")
+update_checker = load_module("check_framework_update", UPDATE_CHECKER)
+
+SAMPLE_CHANGELOG = """# Changelog
+
+## Versioning rules
+
+- MAJOR: breaking changes.
+
+## [1.2.0] - 2027-01-10
+
+### Added
+
+- New starter memory.
+
+## [1.1.1] - 2027-01-03
+
+### Fixed
+
+- Typo in README.
+
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- Adapter layer.
+
+## [1.0.0] - 2026-12-26
+
+### Added
+
+- Initial release.
+"""
+
+
+class FrameworkUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="overlord-update-")
+        self.local = os.path.join(self.tmp, "local")
+        self.upstream = os.path.join(self.tmp, "upstream")
+        os.makedirs(self.local)
+        os.makedirs(self.upstream)
+        write(os.path.join(self.upstream, "CHANGELOG.md"), SAMPLE_CHANGELOG)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_check(self, local_version, upstream_version, *args):
+        write(os.path.join(self.local, "VERSION"), local_version + "\n")
+        write(os.path.join(self.upstream, "VERSION"), upstream_version + "\n")
+        res = subprocess.run(
+            [sys.executable, UPDATE_CHECKER, "--repo", self.local,
+             "--upstream-dir", self.upstream, "--json", *args],
+            capture_output=True, text=True, timeout=60,
+        )
+        data = json.loads(res.stdout) if res.stdout.strip().startswith("{") else None
+        return res.returncode, data, res
+
+    def test_parse_semver_accepts_plain_and_v_prefixed(self):
+        self.assertEqual(update_checker.parse_semver("1.2.3\n"), (1, 2, 3))
+        self.assertEqual(update_checker.parse_semver("v0.10.4"), (0, 10, 4))
+
+    def test_parse_semver_rejects_invalid_versions(self):
+        for bad in ("", "1.2", "1.2.3.4", "01.2.3", "1.2.3-beta", "one.two.three", "1.2.x"):
+            with self.assertRaises(update_checker.UpdateCheckError, msg=bad):
+                update_checker.parse_semver(bad)
+
+    def test_classification(self):
+        cases = {
+            ((1, 1, 0), (1, 1, 0)): "up-to-date",
+            ((1, 2, 0), (1, 1, 0)): "ahead",
+            ((2, 0, 0), (1, 9, 9)): "ahead",
+            ((1, 1, 0), (1, 1, 1)): "patch",
+            ((1, 1, 0), (1, 2, 0)): "minor",
+            ((1, 1, 5), (1, 2, 0)): "minor",
+            ((1, 9, 9), (2, 0, 0)): "major",
+        }
+        for (local, upstream), expected in cases.items():
+            self.assertEqual(update_checker.classify(local, upstream), expected, (local, upstream))
+
+    def test_up_to_date_exits_zero(self):
+        code, data, _ = self.run_check("1.1.0", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["status"], "up-to-date")
+        self.assertFalse(data["update_available"])
+        self.assertEqual(data["changelog"], "")
+
+    def test_ahead_exits_zero(self):
+        code, data, _ = self.run_check("1.2.0", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["status"], "ahead")
+
+    def test_patch_update_exits_ten_with_only_patch_entry(self):
+        code, data, _ = self.run_check("1.1.0", "1.1.1", "--check")
+        self.assertEqual(code, 10)
+        self.assertEqual(data["status"], "patch")
+        self.assertIn("Typo in README.", data["changelog"])
+        self.assertNotIn("New starter memory.", data["changelog"])
+        self.assertNotIn("Adapter layer.", data["changelog"])
+
+    def test_minor_update_lists_entries_between_versions_newest_first(self):
+        code, data, _ = self.run_check("1.0.0", "1.2.0")
+        self.assertEqual(code, 10)
+        self.assertEqual(data["status"], "minor")
+        changelog = data["changelog"]
+        self.assertIn("New starter memory.", changelog)
+        self.assertIn("Typo in README.", changelog)
+        self.assertIn("Adapter layer.", changelog)
+        self.assertNotIn("Initial release.", changelog)
+        self.assertLess(changelog.index("New starter memory."), changelog.index("Adapter layer."))
+        self.assertEqual(data["upgrade_guide"], "UPGRADING.md")
+
+    def test_major_update(self):
+        code, data, _ = self.run_check("0.9.0", "1.0.0")
+        self.assertEqual(code, 10)
+        self.assertEqual(data["status"], "major")
+        self.assertIn("Initial release.", data["changelog"])
+
+    def test_text_output_points_to_upgrading_guide(self):
+        write(os.path.join(self.local, "VERSION"), "1.0.0\n")
+        write(os.path.join(self.upstream, "VERSION"), "1.1.0\n")
+        res = subprocess.run(
+            [sys.executable, UPDATE_CHECKER, "--repo", self.local, "--upstream-dir", self.upstream],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 10)
+        self.assertIn("minor update available", res.stdout)
+        self.assertIn("Adapter layer.", res.stdout)
+        self.assertIn("UPGRADING.md", res.stdout)
+
+    def test_invalid_local_version_exits_two(self):
+        code, data, res = self.run_check("not-a-version", "1.1.0")
+        self.assertEqual(code, 2)
+        self.assertEqual(data["status"], "error")
+
+    def test_invalid_upstream_version_exits_two(self):
+        code, data, res = self.run_check("1.1.0", "1.1")
+        self.assertEqual(code, 2)
+        self.assertEqual(data["status"], "error")
+
+    def test_missing_upstream_version_exits_two(self):
+        write(os.path.join(self.local, "VERSION"), "1.1.0\n")
+        res = subprocess.run(
+            [sys.executable, UPDATE_CHECKER, "--repo", self.local,
+             "--upstream-dir", os.path.join(self.tmp, "missing"), "--json"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(json.loads(res.stdout)["status"], "error")
+
+    def test_missing_upstream_changelog_still_reports_update(self):
+        os.remove(os.path.join(self.upstream, "CHANGELOG.md"))
+        code, data, _ = self.run_check("1.0.0", "1.1.0")
+        self.assertEqual(code, 10)
+        self.assertEqual(data["changelog"], "")
+
+    def test_invalid_upstream_slug_exits_two(self):
+        write(os.path.join(self.local, "VERSION"), "1.1.0\n")
+        res = subprocess.run(
+            [sys.executable, UPDATE_CHECKER, "--repo", self.local, "--upstream", "not a slug", "--json"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 2)
+
+
+class VersioningFilesTests(unittest.TestCase):
+    def test_version_file_is_valid_semver(self):
+        version = read_text(os.path.join(ROOT, "VERSION")).strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(update_checker.format_semver(update_checker.parse_semver(version)), version)
+
+    def test_changelog_documents_current_version_and_rules(self):
+        version = read_text(os.path.join(ROOT, "VERSION")).strip()
+        changelog = read_text(os.path.join(ROOT, "CHANGELOG.md"))
+        self.assertIn("## [" + version + "]", changelog)
+        for rule in ("MAJOR", "MINOR", "PATCH"):
+            self.assertIn(rule, changelog)
+
+    def test_upgrade_and_routine_files_exist(self):
+        upgrading = read_text(os.path.join(ROOT, "UPGRADING.md"))
+        self.assertIn("memory.md", upgrading)
+        self.assertIn("rules.md", upgrading)
+        self.assertIn("shared/user-profile.md", upgrading)
+        routine = read_text(os.path.join(ROOT, "routines", "weekly-framework-update-check.md"))
+        self.assertIn("0 9 * * 1", routine)
+        self.assertIn("scripts/check_framework_update.py", routine)
+
+    def test_guardrails_prefer_self_documenting_code(self):
+        guardrails = read_text(os.path.join(ROOT, "shared", "global-guardrails.md"))
+        self.assertIn("Self-documenting code over comments", guardrails)
+
+    def test_repository_reports_up_to_date_against_itself(self):
+        res = subprocess.run(
+            [sys.executable, UPDATE_CHECKER, "--upstream-dir", ROOT, "--json"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stdout)["status"], "up-to-date")
 
 
 if __name__ == "__main__":

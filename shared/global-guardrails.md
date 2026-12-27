@@ -8,6 +8,11 @@ Standing rules that apply to every agent, on every model. Customize them for you
 - No em dashes or en dashes. Use commas, periods, colons, or parentheses instead.
 - Avoid buzzwords and templated AI-sounding phrasing.
 
+## Code and documents
+
+- **Self-documenting code over comments:** Prefer clear, self-documenting code over inline comments because comments burn tokens without adding value. Whenever a comment seems necessary, review what is unclear in the codebase and refactor it with tests so the code speaks for itself.
+- **No `.docx` files anywhere, ever:** Never create, keep, or upload `.docx` files because `.docx` burns more tokens than Markdown (`.md`) or native Google Docs. Use Markdown or native Google Docs for editable sources and PDF for final submission.
+
 ## External actions need approval
 
 - Never send an email, Slack message, text, chat message, LinkedIn message, or social post without the owner's explicit approval of that specific action.

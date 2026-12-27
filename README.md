@@ -90,6 +90,9 @@ agnostic-agent-overlord/
 |-- CLAUDE.md                          # Claude pointer: imports @AGENTS.md
 |-- GEMINI.md                          # Gemini pointer: imports @AGENTS.md
 |-- ROSTER.md                          # Every agent, its slug, scope, identity mode, status
+|-- VERSION                            # Framework version (SemVer)
+|-- CHANGELOG.md                       # SemVer release history and versioning rules
+|-- UPGRADING.md                       # Guided upgrade playbook for new framework releases
 |-- LICENSE                            # MIT
 |-- tests/test_registry.py             # Offline unit tests for the scripts
 |-- .gitignore
@@ -107,7 +110,10 @@ agnostic-agent-overlord/
 |   |-- check_secrets.py               # Secret scan + identity isolation check
 |   |-- generate_adapters.py           # Generates .agents/agents/<slug>.md from ROSTER.md
 |   |-- auto_sync_watcher.py           # Change-triggered auto-push + inbound pull
-|   `-- ensure_watcher.sh              # Starts the watcher if it is not running
+|   |-- ensure_watcher.sh              # Starts the watcher if it is not running
+|   `-- check_framework_update.py      # Compares local VERSION with the upstream release
+|-- routines/
+|   `-- weekly-framework-update-check.md  # Out-of-the-box weekly update-check routine
 |-- shared/
 |   |-- user-profile.example.md        # Template for private profile facts
 |   |-- global-guardrails.md           # Standing cross-agent rules
@@ -218,6 +224,20 @@ python3 scripts/auto_sync_watcher.py --pull
 - **Drift detection.** `python3 scripts/generate_adapters.py --check` exits 1 when a definition is missing, out of date, or stale. CI runs it on every push and pull request.
 
 Start with [adapters/README.md](adapters/README.md) for the full rationale and per-platform setup.
+
+## Framework versioning and weekly updates
+
+The framework is versioned with [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`), recorded in `VERSION`. MAJOR covers breaking directory layout, `BOOT.md` schema, or isolation contract changes. MINOR covers new starter memories, global guardrails, platform adapters, helper scripts, and out-of-the-box routines. PATCH covers wording fixes, bug fixes, and non-breaking script improvements.
+
+- `VERSION`: the current framework version (`1.1.0`).
+- `CHANGELOG.md`: release history and the versioning rules.
+- `UPGRADING.md`: step-by-step playbook for guiding you through a new release, including how new starter memories, guardrails, and adapters are adopted without overwriting your own `bots/<slug>/memory.md`, `bots/<slug>/rules.md`, or `shared/user-profile.md`.
+- `scripts/check_framework_update.py`: compares your local `VERSION` with the upstream release. Exit `0` means up to date or ahead, `10` means an update is available, and `2` means an error. Use `--upstream OWNER/REPO`, `--branch`, `--upstream-dir` for offline checks, and `--json` for machine-readable output.
+- `routines/weekly-framework-update-check.md`: out-of-the-box weekly routine (cron `0 9 * * 1`, ready for Grok Bot routines, GitHub Actions, or `cron`) that runs the update check, stays quiet when up to date, and walks you through `CHANGELOG.md` and `UPGRADING.md` when a new version is out.
+
+```bash
+python3 scripts/check_framework_update.py
+```
 
 ## Quick start
 
