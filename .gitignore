@@ -1,0 +1,30 @@
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+token*.json
+
+# Local private identity terms for scripts/check_secrets.py (never commit)
+scripts/private_terms.txt
+
+# Real private profile: keep it local, or un-ignore it only in a private registry
+shared/user-profile.md
+
+# Python
+__pycache__/
+*.pyc
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.bak
+*.swp
+*~
+
+# Auto-sync watcher alerts (local only)
+.sync-alert.log
