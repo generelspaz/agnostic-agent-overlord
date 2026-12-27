@@ -1,6 +1,6 @@
 # Agnostic Agent Overlord
 
-**A model-agnostic, Git-backed multi-agent registry and memory architecture.** Give every personal and specialist AI agent its own persisted memory, rules, boot file, and references, and boot the same agent from **Grok Bot, Gemini, Claude, or ChatGPT/Codex** without vendor lock-in.
+**A model-agnostic, Git-backed multi-agent registry and memory architecture.** Give every personal and specialist AI agent its own persisted memory, rules, boot file, and references, and boot the same agent from **Grok Bot, Gemini, Claude, ChatGPT/Codex, Meta Muse Code, or GitHub Copilot** without vendor lock-in.
 
 Your agents are only as portable as their context. When memory, rules, and configuration live inside one vendor's product, switching models means starting over, and running two models side by side means two drifting copies of the truth. Agnostic Agent Overlord keeps that context in plain Markdown files (plus JSON configs where an agent needs them) inside a Git repository that every major model can read, so each agent stays the same agent no matter which model is driving it today.
 
@@ -12,6 +12,7 @@ Your agents are only as portable as their context. When memory, rules, and confi
 - **Zero secrets in Git.** A standard-library scanner plus a GitHub Actions gate blocks secrets and identity leaks on every push and pull request.
 - **Automatic two-way sync.** Local edits are committed and pushed after a short quiet window, and pushes from other models are pulled back in.
 - **Plain files.** No database, no SDK, no runtime. If you can read Markdown, you can audit it.
+- **Thin adapter layer.** One canonical `AGENTS.md` plus small per-platform pointers, skill links, and generated agent definitions, so each runtime boots the same agents without duplicated instructions.
 
 ## Architecture
 
@@ -22,10 +23,20 @@ flowchart LR
         Gemini["Gemini"]
         Claude["Claude<br/>Code and Projects"]
         Codex["ChatGPT / Codex"]
+        Muse["Meta Muse Code"]
+        Copilot["GitHub Copilot"]
+    end
+
+    subgraph Adapters["Adapter layer (thin pointers, no copies)"]
+        Canonical["AGENTS.md<br/>canonical root instructions"]
+        ClaudePtr["CLAUDE.md<br/>imports @AGENTS.md"]
+        GemPtr["GEMINI.md + .gemini/settings.json<br/>imports @AGENTS.md"]
+        CopPtr[".github/copilot-instructions.md"]
+        SkillLinks[".agents/skills, .claude/skills<br/>link to shared/skills"]
+        AgentDefs[".agents/agents/&lt;slug&gt;.md<br/>generated from ROSTER.md"]
     end
 
     subgraph Registry["Git registry (private recommended)"]
-        Pointers["Root pointers<br/>AGENTS.md, CLAUDE.md"]
         Roster["ROSTER.md<br/>slug, scope, identity mode"]
         subgraph Agents["bots/&lt;slug&gt;/"]
             Boot["BOOT.md"]
@@ -34,17 +45,28 @@ flowchart LR
             Refs["references/"]
         end
         Shared["shared/<br/>global-guardrails.md,<br/>user-profile.md (private),<br/>skills/"]
+        Gen["scripts/generate_adapters.py<br/>writes agent definitions"]
         Check["scripts/check_secrets.py<br/>secrets + identity isolation"]
     end
 
-    CI["GitHub Actions<br/>secret-check + unit tests"]
+    CI["GitHub Actions<br/>secret-check + adapter check + unit tests"]
     Watcher["scripts/auto_sync_watcher.py<br/>debounced commit and push,<br/>periodic fast-forward pull"]
 
-    Grok --> Roster
-    Gemini --> Roster
-    Claude --> Pointers
-    Codex --> Pointers
-    Pointers --> Roster
+    Grok --> Canonical
+    Codex --> Canonical
+    Muse --> Canonical
+    Muse --> AgentDefs
+    Claude --> ClaudePtr
+    Gemini --> GemPtr
+    Copilot --> CopPtr
+    ClaudePtr --> Canonical
+    GemPtr --> Canonical
+    CopPtr --> Canonical
+    Canonical --> Roster
+    AgentDefs --> Boot
+    SkillLinks -.-> Shared
+    Roster --> Gen
+    Gen --> AgentDefs
     Roster --> Boot
     Boot --> Rules
     Boot --> Memory
@@ -54,24 +76,36 @@ flowchart LR
     Registry -- "inbound" --> Watcher
     Registry --> CI
     CI --> Check
+    CI --> Gen
 ```
 
-Each model reaches an agent through `ROSTER.md` and that agent's `BOOT.md`, which lists the files to load and in what order. The sync watcher moves local edits to GitHub and pulls remote edits back. `scripts/check_secrets.py` runs before every automated push, and the GitHub Actions workflow runs it again on every push and pull request.
+Each model reaches the registry through the adapter layer, which sends it to the canonical `AGENTS.md`, then to `ROSTER.md` and that agent's `BOOT.md`, which lists the files to load and in what order. The sync watcher moves local edits to GitHub and pulls remote edits back. `scripts/check_secrets.py` runs before every automated push, and the GitHub Actions workflow runs it again on every push and pull request.
 
 ## Layout
 
 ```text
 agnostic-agent-overlord/
 |-- README.md                          # This file: concepts, boot process, sync, safety
-|-- AGENTS.md                          # Root pointer for Codex, Cursor, and open-agent tools
-|-- CLAUDE.md                          # Root pointer for Claude Code and Claude Projects
+|-- AGENTS.md                          # Canonical root instructions for every agent tool
+|-- CLAUDE.md                          # Claude pointer: imports @AGENTS.md
+|-- GEMINI.md                          # Gemini pointer: imports @AGENTS.md
 |-- ROSTER.md                          # Every agent, its slug, scope, identity mode, status
 |-- LICENSE                            # MIT
 |-- tests/test_registry.py             # Offline unit tests for the scripts
 |-- .gitignore
-|-- .github/workflows/secret-check.yml # CI gate: secret and identity scan, unit tests
+|-- .github/
+|   |-- copilot-instructions.md        # Copilot pointer to AGENTS.md, ROSTER.md, BOOT.md
+|   `-- workflows/secret-check.yml     # CI gate: secret and identity scan, adapter check, unit tests
+|-- .gemini/settings.json              # Tells Gemini CLI to load AGENTS.md and GEMINI.md
+|-- .agents/
+|   |-- agents/                        # Generated thin definitions, one per agent with a BOOT.md
+|   `-- skills -> ../shared/skills     # Skill discovery link
+|-- .claude/
+|   `-- skills -> ../shared/skills     # Skill discovery link for Claude
+|-- adapters/                          # Per-platform adapter guides
 |-- scripts/
 |   |-- check_secrets.py               # Secret scan + identity isolation check
+|   |-- generate_adapters.py           # Generates .agents/agents/<slug>.md from ROSTER.md
 |   |-- auto_sync_watcher.py           # Change-triggered auto-push + inbound pull
 |   `-- ensure_watcher.sh              # Starts the watcher if it is not running
 |-- shared/
@@ -100,7 +134,7 @@ Every agent lives in `bots/<slug>/`. Adding an agent means copying `bots/_templa
 
 ### 2. Root model pointers
 
-Different tools auto-load different files. `AGENTS.md` (read by Codex, Cursor, and many open-agent tools) and `CLAUDE.md` (read by Claude Code and usable in Claude Projects) are short pointers that send the model to `README.md`, `ROSTER.md`, and the right `bots/<slug>/BOOT.md`. The real content lives once, in the agent folders.
+Different tools auto-load different files. `AGENTS.md` is the single canonical root instruction file, read natively by Codex, Grok Build, Muse Code, GitHub Copilot, Cursor, and many open-agent tools. `CLAUDE.md` and `GEMINI.md` import it with `@AGENTS.md`, and `.github/copilot-instructions.md` points to it. All of them send the model to `README.md`, `ROSTER.md`, and the right `bots/<slug>/BOOT.md`. The real content lives once, in the agent folders. See the adapter pattern below.
 
 ### 3. Three identity isolation modes
 
@@ -116,7 +150,7 @@ Each agent's mode is declared in `ROSTER.md` and repeated at the top of its `BOO
 
 - Credentials, tokens, API keys, cookies, and payment details never go into Git. Keep them in your platform's secret vault or a local secrets manager.
 - `scripts/check_secrets.py` scans for common secret patterns and secret-bearing filenames, then runs the identity isolation check.
-- `.github/workflows/secret-check.yml` runs the same scan and the unit tests on every push and pull request, so a leak from any model fails CI.
+- `.github/workflows/secret-check.yml` runs the same scan, the adapter drift check, and the unit tests on every push and pull request, so a leak from any model fails CI.
 
 Configure your own private identity terms (they are empty by default):
 
@@ -165,6 +199,25 @@ Edits to the live file show up in the registry automatically, the watcher sees t
 ```bash
 python3 scripts/auto_sync_watcher.py --pull
 ```
+
+### 7. Cross-platform adapter pattern
+
+**One canonical core, thin zero-duplication adapters per runtime.** The core is `AGENTS.md`, `ROSTER.md`, `shared/`, and `bots/<slug>/`. Each adapter only maps a runtime's native entry point onto that core. No adapter copies agent rules or memory, so adding a platform never creates a second copy of the truth.
+
+| Platform | Native entry point | Adapter |
+| --- | --- | --- |
+| Grok Bot and Grok Build | `AGENTS.md`, `.agents/skills/` | `adapters/grok-bot.md` |
+| Claude Code and Claude Projects | `CLAUDE.md` imports `@AGENTS.md`, `.claude/skills/` | `adapters/claude.md` |
+| Gemini CLI and Gemini Gems | `GEMINI.md` imports `@AGENTS.md`, `.gemini/settings.json` | `adapters/gemini.md` |
+| Meta Muse Code | `AGENTS.md`, `.agents/agents/<slug>.md` | `adapters/muse-code.md` |
+| OpenAI Codex and ChatGPT | `AGENTS.md`, `.agents/skills/` | `adapters/chatgpt-codex.md` |
+| GitHub Copilot | `.github/copilot-instructions.md`, `AGENTS.md` | `adapters/copilot.md` |
+
+- **Skill discovery links.** `.agents/skills` and `.claude/skills` are relative symlinks to `../shared/skills`, so every runtime finds the same skills.
+- **Generated agent definitions.** `scripts/generate_adapters.py` reads `ROSTER.md` and writes one thin `.agents/agents/<slug>.md` for each agent that has a `bots/<slug>/BOOT.md`. Definitions point to `BOOT.md`, state the identity mode, and for `public-only` and `separate-candidate` agents explicitly say not to load `shared/user-profile.md`.
+- **Drift detection.** `python3 scripts/generate_adapters.py --check` exits 1 when a definition is missing, out of date, or stale. CI runs it on every push and pull request.
+
+Start with [adapters/README.md](adapters/README.md) for the full rationale and per-platform setup.
 
 ## Quick start
 
@@ -276,7 +329,7 @@ If you want to share a rule, skill, or workflow publicly, publish a scrubbed, ge
 
 ## Tests
 
-The scripts have offline unit tests that use only the Python 3 standard library. They cover secret detection, placeholder handling, secret filenames, identity isolation, private-term matching, and watcher helpers. Run them from the repository root:
+The scripts have offline unit tests that use only the Python 3 standard library. They cover secret detection, placeholder handling, secret filenames, identity isolation, private-term matching, watcher helpers, the adapter generator, the skill symlinks, and the root adapter pointers. Run them from the repository root:
 
 ```bash
 python3 -m unittest discover -s tests -v
