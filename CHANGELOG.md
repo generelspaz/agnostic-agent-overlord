@@ -10,6 +10,15 @@ All notable changes to this framework are recorded here. Versions follow [Semant
 
 Every release that changes the framework bumps `VERSION`. `scripts/check_framework_update.py` compares the local `VERSION` with the upstream release and reports the bump type.
 
+## [1.2.0] - 2026-12-29
+
+### Added
+
+- Recipe lookup shared skill in `shared/skills/recipe-lookup/SKILL.md`: read-only lookups over a Markdown recipe library with YAML front matter and a `recipe-index.md`, including gluten-free `unknown` treated as needs-check.
+- Pantry Ledger pattern in `shared/skills/pantry-ledger/`: a skill doc, a SemVer-versioned schema doc, and fictional example data for the Items, Log, and Spend tabs. One writer bot, an append-only event log, and read-only access for other bots, with the finance bot limited to Spend.
+- Shared skills index entries in `shared/skills/README.md`.
+- Unit tests for the new shared skills, their front matter, and private-identifier scrubbing.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

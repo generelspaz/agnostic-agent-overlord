@@ -12,6 +12,7 @@ scripts/check_secrets.py itself.
 
 import importlib.util
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -536,6 +537,131 @@ class VersioningFilesTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(json.loads(res.stdout)["status"], "up-to-date")
+
+
+def parse_front_matter(text):
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise ValueError("missing opening front matter marker")
+    fields = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return fields
+        if not line.strip():
+            continue
+        key, separator, value = line.partition(":")
+        if not separator or not key.strip():
+            raise ValueError("front matter line is not a key and value: " + line)
+        fields[key.strip()] = value.strip().strip('"')
+    raise ValueError("missing closing front matter marker")
+
+
+def private_identifier_patterns():
+    words = [
+        "R" + "ob", "Cor" + "rin", "Brock" + "schmidt", "Fr" + "ed",
+        "generel" + "spaz", "Insta" + "cart", "Cost" + "co", "Mey" + "er",
+        "Season" + "ed", "Tab" + "les", "1Pq" + "kY", "drive" + ".google",
+    ]
+    patterns = [(word, re.compile(r"(?i)(?<![A-Za-z0-9])" + re.escape(word))) for word in words]
+    patterns.append(("at sign", re.compile(chr(64))))
+    patterns.append(("id-like string", re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{25,}(?![A-Za-z0-9_-])")))
+    return patterns
+
+
+class SharedSkillPatternTests(unittest.TestCase):
+    SKILL_FILES = (
+        os.path.join("shared", "skills", "recipe-lookup", "SKILL.md"),
+        os.path.join("shared", "skills", "pantry-ledger", "SKILL.md"),
+    )
+    PATTERN_FILES = SKILL_FILES + (
+        os.path.join("shared", "skills", "pantry-ledger", "SCHEMA.md"),
+        os.path.join("shared", "skills", "pantry-ledger", "examples", "items.md"),
+        os.path.join("shared", "skills", "pantry-ledger", "examples", "log.md"),
+        os.path.join("shared", "skills", "pantry-ledger", "examples", "spend.md"),
+    )
+
+    def read(self, relative):
+        return read_text(os.path.join(ROOT, relative))
+
+    def test_new_files_exist(self):
+        for relative in self.PATTERN_FILES:
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, relative)), relative)
+
+    def test_skill_front_matter_parses(self):
+        for relative in self.SKILL_FILES:
+            fields = parse_front_matter(self.read(relative))
+            self.assertTrue(fields.get("name"), relative)
+            self.assertTrue(fields.get("description"), relative)
+
+    def test_front_matter_parser_rejects_missing_markers(self):
+        with self.assertRaises(ValueError):
+            parse_front_matter("# No front matter\n")
+        with self.assertRaises(ValueError):
+            parse_front_matter("---\nname: unclosed\n")
+
+    def test_recipe_lookup_rules(self):
+        skill = self.read(self.SKILL_FILES[0])
+        for phrase in (
+            "recipe-index.md", "gluten_free", "unknown", "needs-check",
+            "Never edit, rename, move, or delete", "owner bot",
+            "Never invent a missing amount", "say so and stop", "cite",
+        ):
+            self.assertIn(phrase, skill, phrase)
+        for field in ("title", "source", "tags", "servings", "times"):
+            self.assertIn(field, skill, field)
+
+    def test_pantry_ledger_rules(self):
+        skill = self.read(self.SKILL_FILES[1])
+        for phrase in (
+            "only writer", "Read only", "Spend", "append-only",
+            "ordered", "purchased", "reserved", "consumed", "expired", "tossed", "corrected",
+            "Cart approval", "Receipt email", "Meal marked cooked", "photo",
+            "Out of X", "Used the last X", "Weekly expiry sweep",
+            "normalized_name", "use_by", "Process each order id once",
+            "minus on-hand minus reserved", "receipt totals", "Waste",
+        ):
+            self.assertIn(phrase, skill, phrase)
+
+    def test_pantry_schema_is_versioned_and_lists_fields(self):
+        schema = self.read(os.path.join("shared", "skills", "pantry-ledger", "SCHEMA.md"))
+        match = re.search(r"Schema version: `(\d+\.\d+\.\d+)`", schema)
+        self.assertIsNotNone(match)
+        self.assertIn("may change", schema)
+        self.assertIn("SemVer", schema)
+        for field in (
+            "ts", "item", "normalized_name", "qty", "unit", "category",
+            "location", "use_by", "source", "ref", "price", "actor",
+        ):
+            self.assertIn("`" + field + "`", schema, field)
+        for tab in ("Log tab", "Items tab", "Spend tab"):
+            self.assertIn(tab, schema, tab)
+
+    def test_example_data_is_labeled_fictional(self):
+        for name in ("items.md", "log.md", "spend.md"):
+            example = self.read(os.path.join("shared", "skills", "pantry-ledger", "examples", name))
+            self.assertIn("EXAMPLE DATA (fictional)", example, name)
+            self.assertIn("| --- |", example, name)
+
+    def test_new_files_contain_no_private_identifiers(self):
+        for relative in self.PATTERN_FILES:
+            text = self.read(relative)
+            for label, pattern in private_identifier_patterns():
+                self.assertIsNone(pattern.search(text), relative + " contains " + label)
+
+    def test_private_identifier_patterns_detect_leaks(self):
+        leaks = ["R" + "ob", "someone" + chr(64) + "example.test", "A" * 30]
+        for leak in leaks:
+            hits = [label for label, pattern in private_identifier_patterns() if pattern.search(leak)]
+            self.assertTrue(hits, leak)
+
+    def test_skills_index_and_release_notes_point_to_new_skills(self):
+        index = self.read(os.path.join("shared", "skills", "README.md"))
+        self.assertIn("shared/skills/recipe-lookup/SKILL.md", index)
+        self.assertIn("shared/skills/pantry-ledger/SKILL.md", index)
+        version = self.read("VERSION").strip()
+        self.assertEqual(version, "1.2.0")
+        self.assertIn("shared/skills/pantry-ledger/", self.read("CHANGELOG.md"))
+        self.assertIn("1.1.0 to 1.2.0", self.read("UPGRADING.md"))
 
 
 if __name__ == "__main__":

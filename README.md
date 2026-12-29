@@ -118,6 +118,8 @@ agnostic-agent-overlord/
 |   |-- user-profile.example.md        # Template for private profile facts
 |   |-- global-guardrails.md           # Standing cross-agent rules
 |   `-- skills/                        # Shared playbooks (SKILL.md per skill)
+|       |-- recipe-lookup/             # Read-only Markdown recipe library lookups
+|       `-- pantry-ledger/             # Pantry Ledger skill, schema, and example data
 `-- bots/
     |-- _template/                     # Copy this to create a new agent
     |-- overlord/                      # Example orchestrator agent (private)
@@ -225,11 +227,18 @@ python3 scripts/auto_sync_watcher.py --pull
 
 Start with [adapters/README.md](adapters/README.md) for the full rationale and per-platform setup.
 
+### 8. Shared skills: recipe lookup and the Pantry Ledger
+
+Shared skills live in `shared/skills/<skill-slug>/` and are discovered through the `.agents/skills` and `.claude/skills` links.
+
+- **Recipe lookup** (`shared/skills/recipe-lookup/SKILL.md`): reads a read-only Markdown recipe library through its `recipe-index.md`, filters on tags, `gluten_free`, and source, opens only matching files, and cites file names. `gluten_free: unknown` is treated as needs-check for anyone with a dietary restriction.
+- **Pantry Ledger** (`shared/skills/pantry-ledger/`): an event-driven pattern for tracking food on hand. One writer bot appends events to an append-only Log tab, Items is calculated from the Log, and Spend holds receipt totals for a read-only finance bot. The schema is versioned with SemVer, and the example data is fictional.
+
 ## Framework versioning and weekly updates
 
 The framework is versioned with [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`), recorded in `VERSION`. MAJOR covers breaking directory layout, `BOOT.md` schema, or isolation contract changes. MINOR covers new starter memories, global guardrails, platform adapters, helper scripts, and out-of-the-box routines. PATCH covers wording fixes, bug fixes, and non-breaking script improvements.
 
-- `VERSION`: the current framework version (`1.1.0`).
+- `VERSION`: the current framework version (`1.2.0`).
 - `CHANGELOG.md`: release history and the versioning rules.
 - `UPGRADING.md`: step-by-step playbook for guiding you through a new release, including how new starter memories, guardrails, and adapters are adopted without overwriting your own `bots/<slug>/memory.md`, `bots/<slug>/rules.md`, or `shared/user-profile.md`.
 - `scripts/check_framework_update.py`: compares your local `VERSION` with the upstream release. Exit `0` means up to date or ahead, `10` means an update is available, and `2` means an error. Use `--upstream OWNER/REPO`, `--branch`, `--upstream-dir` for offline checks, and `--json` for machine-readable output.

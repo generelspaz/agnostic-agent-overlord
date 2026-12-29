@@ -8,4 +8,5 @@ If your platform stores user-created skills in a local folder, point `AGENT_SKIL
 
 | Skill | Path | Used for |
 | --- | --- | --- |
-| Example skill | `shared/skills/<skill-slug>/SKILL.md` | Replace this row with your own skills |
+| Recipe lookup | `shared/skills/recipe-lookup/SKILL.md` | Finding and reading recipes in a read-only Markdown recipe library |
+| Pantry Ledger | `shared/skills/pantry-ledger/SKILL.md` | Event-driven food-on-hand tracking with one writer, an append-only log, and read-only finance access |

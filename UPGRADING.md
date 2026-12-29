@@ -18,6 +18,7 @@ This playbook shows how an assistant guides the user through applying a new SemV
 - `adapters/`, root pointers (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.gemini/settings.json`), and `.agents/agents/`
 - `scripts/`, `routines/`, `.github/workflows/`, and `tests/`
 - New sections of `shared/global-guardrails.md`
+- `shared/skills/` (shared skills and patterns; keep any skills you added locally)
 
 ## Step-by-step guided upgrade
 
@@ -89,6 +90,17 @@ This playbook shows how an assistant guides the user through applying a new SemV
    ```
 
 If anything looks wrong, `git checkout main` and delete the upgrade branch to return to the restore point.
+
+## Example: upgrading from 1.1.0 to 1.2.0
+
+1. `python3 scripts/check_framework_update.py` exits `10` and reports local `1.1.0`, upstream `1.2.0`, a `minor` update, and the `1.2.0` changelog entry.
+2. The assistant explains that `1.2.0` adds the recipe lookup shared skill and the Pantry Ledger pattern under `shared/skills/`.
+3. The assistant creates `upgrade/framework-1.2.0` and fetches `upstream/main`.
+4. The assistant takes the upstream versions of `VERSION`, `CHANGELOG.md`, `UPGRADING.md`, and `tests/`, and adds `shared/skills/recipe-lookup/` and `shared/skills/pantry-ledger/`.
+5. The assistant merges the new index rows into `shared/skills/README.md` and keeps any skills added locally.
+6. `1.2.0` adds no new starter memories, so no `bots/<slug>/memory.md` changes.
+7. The assistant runs the verification commands. `VERSION` reads `1.2.0`, and every `bots/<slug>/memory.md` and `rules.md` is unchanged.
+8. The assistant commits `Upgrade framework to 1.2.0` and merges.
 
 ## Example: upgrading from 1.0.0 to 1.1.0
 
